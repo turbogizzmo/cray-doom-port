@@ -1,0 +1,388 @@
+From 33f774fe0209c32769983d4fe2727099cb7cdb9b Mon Sep 17 00:00:00 2001
+From: turbogizzmo <9514603+turbogizzmo@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 10:22:15 -0600
+Subject: [PATCH 2/2] crayxmp libem: exact integer divide and remainder
+
+%dvi, %dvu, %rmi and %rmu converted their operands to floating point,
+divided with the approximate reciprocal and truncated. The 48-bit
+mantissa lost the low digits of values over 2**48, and the reciprocal
+made some exact quotients one too small (15175490/10 gave 1517548);
+%rmi and %rmu then forced the bad remainder to 0 instead of correcting
+the quotient. Integer output in the Fortran runtime and in C printf
+divides by 10, so 1517549058 printed as 1517548058, and kftc's own
+integer / and MOD gave the same wrong answers.
+
+The new %udv (in dvu.s) does an exact unsigned 64-bit division: it
+aligns the divisor with the dividend's leading bit (ZS) and shifts and
+subtracts one quotient bit at a time, comparing unsigned. %dvi and %rmi
+work on the magnitudes and fix the signs (quotient truncates toward
+zero, remainder takes the dividend's sign; -2**63 works). Only a1 and
+S registers are changed, as before. %mli and %mlu are unchanged and
+still exact only for products below 2**48.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ mach/crayxmp/libem/dvi.s | 53 +++++++++++------------
+ mach/crayxmp/libem/dvu.s | 92 ++++++++++++++++++++++++++++------------
+ mach/crayxmp/libem/rmi.s | 60 ++++++++++----------------
+ mach/crayxmp/libem/rmu.s | 45 ++++++--------------
+ 4 files changed, 125 insertions(+), 125 deletions(-)
+
+diff --git a/mach/crayxmp/libem/dvi.s b/mach/crayxmp/libem/dvi.s
+index 54656db2f..8498964d4 100644
+--- a/mach/crayxmp/libem/dvi.s
++++ b/mach/crayxmp/libem/dvi.s
+@@ -1,14 +1,12 @@
+          entry     %dvi
+ 
+-         ext       %cfi
+-         ext       %cif
+-         ext       %dvf
++         ext       %udv
+          ext       @eidivz
+ 
+ text:    section   code
+ 
+ **
+-*  DVI - integer divide
++*  DVI - integer divide, truncating toward zero
+ *
+ *  Entry
+ *    (SP)   : divisor
+@@ -18,37 +16,34 @@ text:    section   code
+ *    s7 : result
+ *
+ %dvi:    bss       0
+-         s0        ,a7            ; retrieve divisor from stack
+-         jsz       1f             ; if divisor is 0
++         s2        ,a7            ; divisor
++         s1        1,a7           ; dividend
++         a1        2              ; pop the operands
++         a7        a7+a1
++         s0        s2
++         jsz       4f             ; if divisor is 0
++         s5        s1\s2          ; sign of the quotient
++         s0        s1
++         jsp       1f             ; if dividend is not negative
++         s1        -s1            ; magnitude (-2**63 stays 2**63 unsigned)
++1:
++         s0        s2
++         jsp       2f             ; if divisor is not negative
++         s2        -s2
++2:
+          a7        a7-1           ; save return address on stack
+          a0        b00
+          ,a7       a0
+-         s0        2,a7           ; retrieve dividend and push it
+-         a7        a7-1
+-         ,a7       s0
+-         r         %cif           ; convert dividend to float
+-         2,a7      s7             ; replace integer dividend with float
+-         s0        1,a7           ; retrieve divisor and push it
+-         a7        a7-1
+-         ,a7       s0
+-         r         %cif           ; convert divisor to float
+-         s0        2,a7           ; retrieve converted dividend and push it
+-         a7        a7-1
+-         ,a7       s0
+-         a7        a7-1           ; push converted divisor
+-         ,a7       s7
+-         r         %dvf           ; perform the division
+-         a7        a7-1           ; push quotient
+-         ,a7       s7
+-         r         %cfi           ; convert result to integer
++         r         %udv           ; quotient of the magnitudes to s7
++         s0        s5
++         jsp       3f             ; if quotient is not negative
++         s7        -s7
++3:
+          a0        ,a7            ; restore return address
+          b00       a0
+-         a1        3              ; empty the stack and return
+-         a7        a7+a1
+-         j         b00
+-1:
+-         a7        a7+1           ; empty the stack
+          a7        a7+1
++         j         b00
++4:
+          j         @eidivz
+ 
+          end
+diff --git a/mach/crayxmp/libem/dvu.s b/mach/crayxmp/libem/dvu.s
+index 75c8573d8..c3bf7698e 100644
+--- a/mach/crayxmp/libem/dvu.s
++++ b/mach/crayxmp/libem/dvu.s
+@@ -1,8 +1,6 @@
+          entry     %dvu
++         entry     %udv
+ 
+-         ext       %cfi
+-         ext       %cuf
+-         ext       %dvf
+          ext       @eidivz
+ 
+ text:    section   code
+@@ -18,37 +16,79 @@ text:    section   code
+ *    s7 : result
+ *
+ %dvu:    bss       0
+-         s0        ,a7            ; retrieve divisor from stack
++         s2        ,a7            ; divisor
++         s1        1,a7           ; dividend
++         a1        2              ; pop the operands
++         a7        a7+a1
++         s0        s2
+          jsz       1f             ; if divisor is 0
+          a7        a7-1           ; save return address on stack
+          a0        b00
+          ,a7       a0
+-         s0        2,a7           ; retrieve dividend and push it
+-         a7        a7-1
+-         ,a7       s0
+-         r         %cuf           ; convert dividend to float
+-         2,a7      s7             ; replace integer dividend with float
+-         s0        1,a7           ; retrieve divisor and push it
+-         a7        a7-1
+-         ,a7       s0
+-         r         %cuf           ; convert divisor to float
+-         s0        2,a7           ; retrieve converted dividend and push it
+-         a7        a7-1
+-         ,a7       s0
+-         a7        a7-1           ; push converted divisor
+-         ,a7       s7
+-         r         %dvf           ; perform the division
+-         a7        a7-1           ; push quotient
+-         ,a7       s7
+-         r         %cfi           ; convert result to unsigned integer
++         r         %udv           ; quotient to s7
+          a0        ,a7            ; restore return address
+          b00       a0
+-         a1        3              ; empty the stack and return
+-         a7        a7+a1
++         a7        a7+1
+          j         b00
+ 1:
+-         a7        a7+1           ; empty the stack
+-         a7        a7+1
+          j         @eidivz
+ 
++**
++*  UDV - exact unsigned 64-bit division, shared by %dvi, %dvu, %rmi and %rmu
++*
++*    This used to be done in floating point (%cif, %dvf, %cfi). The
++*    48-bit mantissa lost the low digits of values over 2**48, and the
++*    approximate reciprocal made some exact quotients one too small
++*    (15175490/10 gave 1517548), so integer output printed wrong digits.
++*    UDV aligns the divisor with the dividend's leading bit, then
++*    shifts and subtracts one quotient bit at a time.
++*
++*  Entry
++*    s1 : dividend
++*    s2 : divisor, not 0
++*
++*  Exit
++*    s7 : quotient
++*    s6 : remainder
++*    s0, s1, s2, s3, s4 and a1 are changed; s5 is not
++*
++%udv:    bss       0
++         s7        0              ; quotient so far
++         s0        s1\s2
++         jsp       1f             ; if leading bits equal, compare by subtracting
++         s0        s1
++         jsp       5f             ; dividend < 2**63 <= divisor: quotient 0
++         j         2f
++1:
++         s0        s1-s2
++         jsm       5f             ; if dividend < divisor: quotient 0
++2:
++         s3        s2             ; keep the divisor to know when to stop
++         a1        zs2
++         s2        s2<a1          ; divisor's leading bit to bit 63
++         a1        zs1
++         s2        s2>a1          ; then to the dividend's leading bit
++3:
++         s7        s7<1
++         s0        s1\s2
++         jsp       6f             ; if leading bits equal, compare by subtracting
++         s0        s1
++         jsp       4f             ; remainder < shifted divisor
++         j         7f
++6:
++         s0        s1-s2
++         jsm       4f             ; remainder < shifted divisor
++7:
++         s1        s1-s2          ; subtract and set this quotient bit
++         s4        1
++         s7        s7!s4
++4:
++         s0        s2\s3
++         jsz       5f             ; if the last quotient bit is done
++         s2        s2>1
++         j         3b
++5:
++         s6        s1             ; remainder
++         j         b00
++
+          end
+diff --git a/mach/crayxmp/libem/rmi.s b/mach/crayxmp/libem/rmi.s
+index e8a81e133..6c37c576c 100644
+--- a/mach/crayxmp/libem/rmi.s
++++ b/mach/crayxmp/libem/rmi.s
+@@ -1,13 +1,12 @@
+          entry     %rmi
+ 
+-         ext       %dvi
+-         ext       %mli
++         ext       %udv
+          ext       @eidivz
+ 
+ text:    section   code
+ 
+ **
+-*  RMI - integer remainder
++*  RMI - integer remainder; it has the sign of the dividend
+ *
+ *  Entry
+ *    (SP)   : divisor
+@@ -17,48 +16,35 @@ text:    section   code
+ *    s7 : result
+ *
+ %rmi:    bss       0
+-         s0        0,a7           ; retrieve divisor
++         s2        ,a7            ; divisor
++         s1        1,a7           ; dividend
++         a1        2              ; pop the operands
++         a7        a7+a1
++         s0        s2
+          jsz       4f             ; if divisor is 0
+-         a7        a7-1           ; push return address
+-         a0        b00
+-         ,a7       a0
+-         s0        2,a7           ; retrieve dividend and push it
+-         a7        a7-1
+-         ,a7       s0
+-         s0        2,a7           ; retrieve divisor and push it
+-         a7        a7-1
+-         ,a7       s0
+-         r         %dvi           ; perform integer divide
+-         s0        1,a7           ; retrieve original divisor and push it
+-         a7        a7-1
+-         ,a7       s0
+-         a7        a7-1           ; push quotient
+-         ,a7       s7
+-         r         %mli           ; perform integer multiply
+-         s1        2,a7           ; retrieve original dividend
+-         s7        s1-s7          ; calculate remainder
+-         s2        1,a7           ; retrieve original divisor
++         s5        s1             ; sign of the remainder
+          s0        s1
+-         jsm       3f             ; if original divisor is negative
+-         s0        s7
+-         jsm       1f             ; if remainder less than zero
+-         s0        s7-s2
+-         jsm       2f             ; if remainder less than original divisor
++         jsp       1f             ; if dividend is not negative
++         s1        -s1            ; magnitude (-2**63 stays 2**63 unsigned)
+ 1:
+-         s7        0
++         s0        s2
++         jsp       2f             ; if divisor is not negative
++         s2        -s2
+ 2:
++         a7        a7-1           ; save return address on stack
++         a0        b00
++         ,a7       a0
++         r         %udv           ; remainder of the magnitudes to s6
++         s7        s6
++         s0        s5
++         jsp       3f             ; if dividend was not negative
++         s7        -s7
++3:
+          a0        ,a7            ; restore return address
+          b00       a0
+-         a1        3              ; empty the stack and return
+-         a7        a7+a1
++         a7        a7+1
+          j         b00
+-3:
+-         s0        s7-s2
+-         jsm       2b             ; if remainder greater than original divisor
+-         j         1b
+ 4:
+-         a7        a7+1           ; empty the stack
+-         a7        a7+1
+          j         @eidivz
+ 
+          end
+diff --git a/mach/crayxmp/libem/rmu.s b/mach/crayxmp/libem/rmu.s
+index 98a539b77..128e513d4 100644
+--- a/mach/crayxmp/libem/rmu.s
++++ b/mach/crayxmp/libem/rmu.s
+@@ -1,7 +1,6 @@
+          entry     %rmu
+ 
+-         ext       %dvu
+-         ext       %mlu
++         ext       %udv
+          ext       @eidivz
+ 
+ text:    section   code
+@@ -17,42 +16,22 @@ text:    section   code
+ *    s7 : result
+ *
+ %rmu:    bss       0
+-         s0        0,a7           ; retrieve divisor
+-         jsz       3f             ; if divisor is 0
+-         a7        a7-1           ; push return address
++         s2        ,a7            ; divisor
++         s1        1,a7           ; dividend
++         a1        2              ; pop the operands
++         a7        a7+a1
++         s0        s2
++         jsz       1f             ; if divisor is 0
++         a7        a7-1           ; save return address on stack
+          a0        b00
+          ,a7       a0
+-         s0        2,a7           ; retrieve dividend and push it
+-         a7        a7-1
+-         ,a7       s0
+-         s0        2,a7           ; retrieve divisor and push it
+-         a7        a7-1
+-         ,a7       s0
+-         r         %dvu           ; perform unsigned integer divide
+-         s0        1,a7           ; retrieve original divisor and push it
+-         a7        a7-1
+-         ,a7       s0
+-         a7        a7-1           ; push quotient
+-         ,a7       s7
+-         r         %mlu           ; perform unsigned integer multiply
+-         s1        2,a7           ; retrieve original dividend
+-         s7        s1-s7          ; calculate remainder
+-         s2        1,a7           ; retrieve original divisor
+-         s0        s7
+-         jsm       1f             ; if remainder less than zero
+-         s0        s7-s2
+-         jsm       2f             ; if remainder less than original divisor
+-1:
+-         s7        0
+-2:
++         r         %udv           ; remainder to s6
++         s7        s6
+          a0        ,a7            ; restore return address
+          b00       a0
+-         a1        3              ; empty the stack and return
+-         a7        a7+a1
+-         j         b00
+-3:
+-         a7        a7+1           ; empty the stack
+          a7        a7+1
++         j         b00
++1:
+          j         @eidivz
+ 
+          end
+-- 
+2.56.1
+

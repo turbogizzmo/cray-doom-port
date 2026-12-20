@@ -1,0 +1,279 @@
+From 7c9264db664db0bd2e285fcb5cc9ad13605bd297 Mon Sep 17 00:00:00 2001
+From: turbogizzmo <9514603+turbogizzmo@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 11:47:57 -0600
+Subject: [PATCH 1/2] COS: interactive terminal I/O through F$WDC/F$RDC
+
+$IN and $OUT of an interactive COS job are interactive datasets; blocked
+I/O on them aborts with AB281. Terminal reads and writes now build the
+block and record control words themselves and issue F$RDC/F$WDC with
+the recall bit. A terminal read returns at end of record, terminal
+writes drop trailing blanks, and isatty() reports the terminal.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ plat/cos/include/sys/files.h |   3 +
+ plat/cos/libsys/build.lua    |   2 +
+ plat/cos/libsys/cosreq.s     |  22 +++++++
+ plat/cos/libsys/isatty.c     |   5 +-
+ plat/cos/libsys/read.c       |  10 ++++
+ plat/cos/libsys/tio.c        | 107 +++++++++++++++++++++++++++++++++++
+ plat/cos/libsys/write.c      |  11 +++-
+ 7 files changed, 157 insertions(+), 3 deletions(-)
+ create mode 100644 plat/cos/libsys/cosreq.s
+ create mode 100644 plat/cos/libsys/tio.c
+
+diff --git a/plat/cos/include/sys/files.h b/plat/cos/include/sys/files.h
+index 37b536098..e9fe5a457 100644
+--- a/plat/cos/include/sys/files.h
++++ b/plat/cos/include/sys/files.h
+@@ -97,6 +97,9 @@ DSP     *_ftDsp(FtEntry *entry);
+ int     _ftFlsh(FtEntry *entry);
+ void    _ftFree(FtEntry *entry);
+ FtEntry *_ftPtr(int fd);
++int     _tioIa(FtEntry *entry);
++int     _tioRd(FtEntry *entry, u8 *uda, int maxWords);
++int     _tioWr(FtEntry *entry, u8 *uda, int wc, int unusedBits);
+ DSP     *_getdsp(FtEntry *entry);
+ int     _reopen(int fd);
+ void    *_wp2bp(u64 u);
+diff --git a/plat/cos/libsys/build.lua b/plat/cos/libsys/build.lua
+index a10dff649..8e321e534 100644
+--- a/plat/cos/libsys/build.lua
++++ b/plat/cos/libsys/build.lua
+@@ -58,6 +58,7 @@ acklibrary {
+ 		"./cosdnt.s",
+ 		"./cosopn.s",
+ 		"./cosrdp.s",
++		"./cosreq.s",
+ 		"./cosrew.s",
+ 		"./cosrls.s",
+ 		"./costim.s",
+@@ -85,6 +86,7 @@ acklibrary {
+ 		"./sysio.s",
+ 		"./syslog.s",
+ 		"./time.c",
++		"./tio.c",
+ 		"./trap.s",
+ 		"./unlink.c",
+ 		"./unpack.s",
+diff --git a/plat/cos/libsys/cosreq.s b/plat/cos/libsys/cosreq.s
+new file mode 100644
+index 000000000..d5926ec61
+--- /dev/null
++++ b/plat/cos/libsys/cosreq.s
+@@ -0,0 +1,22 @@
++#include "cos.h"
++
++text:    section   code
++
++**
++*  @%cosreq - issue a COS system action request
++*
++*  Entry
++*    (SP)   : function code (F$xxx)
++*    (SP+1) : argument passed in S1
++*
++*  Exit
++*    S7 : status returned by COS in S0
++*
++         entry     @%cosreq
++@%cosreq: bss      0
++         s0        ,a7            ; function code
++         s1        1,a7           ; argument
++         ex                       ; execute system request
++         s7        s0
++         j         b00
++         end
+diff --git a/plat/cos/libsys/isatty.c b/plat/cos/libsys/isatty.c
+index 2ad51b63c..e209ec60e 100644
+--- a/plat/cos/libsys/isatty.c
++++ b/plat/cos/libsys/isatty.c
+@@ -1,8 +1,11 @@
+ #include <errno.h>
+ #include <stdlib.h>
+ #include <unistd.h>
++#include <sys/files.h>
+ 
+ int isatty(int fd)
+ {
+-    return 0;
++    FtEntry *entry = _ftPtr(fd);
++
++    return entry != NULL && entry->allocated != 0 && _tioIa(entry);
+ }
+diff --git a/plat/cos/libsys/read.c b/plat/cos/libsys/read.c
+index c353e1c38..aafc31323 100644
+--- a/plat/cos/libsys/read.c
++++ b/plat/cos/libsys/read.c
+@@ -11,6 +11,13 @@ static int readNextSegment(FtEntry *entry) {
+ 
+     entry->out = entry->in = 0;
+ 
++    if (_tioIa(entry)) {        /* interactive terminal: one line per request */
++        n = _tioRd(entry, entry->uda, COS_UDA_SIZE);
++        entry->in = n * 8;
++        if (entry->status == COS_EOR) entry->in -= entry->unusedBits >> 3;
++        return n;
++    }
++
+     n = _cosrdp(entry, entry->uda, COS_UDA_SIZE);
+ 
+     dsp = _getdsp(entry);
+@@ -63,6 +70,9 @@ ssize_t read(int fd, void *buffer, size_t count) {
+                     *bp++ = '\n';
+                     entry->status = 0;
+                     entry->blankCount = 0;
++                    /* a terminal delivers one line at a time: return it now
++                       rather than waiting for more input to fill the buffer */
++                    if (_tioIa(entry)) break;
+                 }
+ 
+                 if (entry->status != 0) break;
+diff --git a/plat/cos/libsys/tio.c b/plat/cos/libsys/tio.c
+new file mode 100644
+index 000000000..b97889be2
+--- /dev/null
++++ b/plat/cos/libsys/tio.c
+@@ -0,0 +1,107 @@
++/*
++**  Terminal I/O for interactive jobs.
++**
++**  $IN and $OUT of an interactive job are "interactive datasets". COS does not
++**  accept buffered I/O requests (F$BIO) on them: it aborts the job step with
++**  AB281, IMPROPER I/O STATE WHILE IN TIO. Records travel to and from the
++**  terminal through F$WDC and F$RDC instead, one record per request, and the
++**  caller does the blocking itself: each transfer is a block 0 BCW, the data
++**  words, and an EOR RCW in the dataset's circular buffer (COS Version 1
++**  Reference Manual SR-0011, section 2.2.3 and appendix A).
++*/
++#include <string.h>
++#include <sys/files.h>
++
++#define F_RDC    022               /* read device circular  */
++#define F_WDC    023               /* write device circular */
++#define RECALL   (1UL << 63)       /* S1 bit 0: recall job when I/O is complete */
++
++#define DP_BUSY  (1UL << 63)       /* word 1 bit 0     : circular I/O busy       */
++#define DP_EOI   (1UL << 62)       /* word 1 bit 1     : end of data on read     */
++#define DP_ERRS  (0x7ffUL << 51)   /* word 1 bits 2-12 : other error flags       */
++#define DP_IA    (1UL << 28)       /* word 1 bit 35    : dataset is interactive  */
++#define ADDR     0xffffffUL        /* 24-bit word address field                  */
++
++#define RCW_EOR  010UL
++#define RCW_EOF  016UL
++
++extern u64 _cosreq(u64 function, u64 arg);
++
++int _tioIa(FtEntry *entry) {
++    DSP *dsp;
++
++    if (!IS_STDIN(entry) && !IS_STDOUT(entry)) return 0;
++    dsp = _getdsp(entry);
++    return (dsp->first & DP_IA) != 0;
++}
++
++static int transfer(DSP *dsp, u64 function) {
++    _cosreq(function, _bp2wp(dsp) | RECALL);
++    while ((dsp->first & DP_BUSY) != 0) {
++        _cosreq(005, _bp2wp(dsp));              /* F$RCL: wait for completion */
++    }
++    return (dsp->first & DP_ERRS) != 0 ? -1 : 0;
++}
++
++/*
++**  Send one record (a line) to the terminal.
++*/
++int _tioWr(FtEntry *entry, u8 *uda, int wc, int unusedBits) {
++    u64 *buf;
++    DSP *dsp;
++    u64 first;
++
++    dsp   = _getdsp(entry);
++    first = dsp->first & ADDR;
++    buf   = (u64 *)_wp2bp(first);
++
++    buf[0] = (u64)wc;                           /* BCW: block 0, FWI = data words */
++    if (wc > 0) memcpy(buf + 1, uda, wc * 8);
++    buf[wc + 1] = (RCW_EOR << 60) | ((u64)unusedBits << 54);
++
++    dsp->out = first;                           /* system takes data from OUT ... */
++    dsp->in  = first + wc + 2;                  /* ... up to IN                   */
++    if (transfer(dsp, F_WDC) != 0) return -1;
++    dsp->in = dsp->out = first;
++
++    return wc;
++}
++
++/*
++**  Read one record (a line) from the terminal. COS prompts the user.
++**  Sets entry->status to COS_EOR or COS_EOF and returns the word count.
++*/
++int _tioRd(FtEntry *entry, u8 *uda, int maxWords) {
++    u64 *buf;
++    DSP *dsp;
++    u64 first;
++    u64 rcw;
++    int wc;
++
++    dsp   = _getdsp(entry);
++    first = dsp->first & ADDR;
++    buf   = (u64 *)_wp2bp(first);
++
++    dsp->in = dsp->out = first;                 /* buffer empty */
++    buf[0] = 0;
++    buf[1] = RCW_EOF << 60;
++    if (transfer(dsp, F_RDC) != 0 || (dsp->first & DP_EOI) != 0) {
++        dsp->in = dsp->out = first;
++        entry->status = COS_EOF;
++        return 0;
++    }
++
++    wc  = buf[0] & 0777;                        /* BCW FWI: words before the RCW */
++    rcw = buf[wc + 1];
++    dsp->in = dsp->out = first;
++    if ((rcw >> 60) != RCW_EOR) {
++        entry->status = COS_EOF;
++        return 0;
++    }
++    if (wc > maxWords) wc = maxWords;
++    if (wc > 0) memcpy(uda, buf + 1, wc * 8);
++    entry->unusedBits = (rcw >> 54) & 077;
++    entry->status     = COS_EOR;
++
++    return wc;
++}
+diff --git a/plat/cos/libsys/write.c b/plat/cos/libsys/write.c
+index effbae058..78486123c 100644
+--- a/plat/cos/libsys/write.c
++++ b/plat/cos/libsys/write.c
+@@ -19,10 +19,14 @@ int _ftFlsh(FtEntry *entry) {
+         syslog((char *)entry->uda, SYSLOG_USER, 1, 1);
+     }
+     else {
++        if (_tioIa(entry)) {   /* terminal: drop trailing blanks so padded records do not wrap */
++            while (entry->in > 1 && entry->uda[entry->in - 1] == ' ') entry->in -= 1;
++        }
+         wc = (entry->in + 7) >> 3;
+         unusedBytes = (8 - (entry->in & 7)) & 7;
+         for (i = 0; i < unusedBytes; i++) entry->uda[entry->in + i] = 0;
+-        if (_coswdr(entry, entry->uda, wc, unusedBytes << 3) != wc) {
++        if ((_tioIa(entry) ? _tioWr(entry, entry->uda, wc, unusedBytes << 3)
++                           : _coswdr(entry, entry->uda, wc, unusedBytes << 3)) != wc) {
+             entry->in = 0;
+             errno = EIO;
+             return -1;
+@@ -91,7 +95,10 @@ ssize_t write(int fd, void *buffer, size_t count) {
+                 entry->uda[entry->in++] = byte;
+                 entry->position += 1;
+                 if (entry->position > entry->maxPosition) entry->maxPosition = entry->position;
+-                if (entry->in >= COS_UDA_SIZE_BYTES && !IS_STDERR(entry)) {
++                if (entry->in >= COS_UDA_SIZE_BYTES && _tioIa(entry)) {
++                    if (_ftFlsh(entry) < 0) return -1;   /* terminal: one record per transfer */
++                }
++                else if (entry->in >= COS_UDA_SIZE_BYTES && !IS_STDERR(entry)) {
+                     if (_coswdp(entry, entry->uda, COS_UDA_SIZE) != COS_UDA_SIZE) {
+                         entry->in = 0;
+                         errno = EIO;
+-- 
+2.56.1
+

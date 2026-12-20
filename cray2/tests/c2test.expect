@@ -1,0 +1,21 @@
+# tests/c2test.c; values from the host build (cc -DHOST c2test.c). Words 15-17 are the Cray
+# floating-point bits of the exact or correctly rounded quotients.
+0 123456789000 mli
+1 -77000231 mli negative
+2 -123456 dvi negative
+3 -789 rmi negative
+4 3803715901495 dvi above 2^32
+5 54321 blm struct copy
+6 242 cai function pointers
+7 1199 csa dense switch
+8 5098 csb sparse switch
+9 32800 lsha/rsha variable shifts
+10 7 (long)(7.0/2.0*2.0)
+11 2 (long)(6.0/3.0)
+12 1000000 (long)(1.0/3.0*3e6)
+13 -7 (long)(-7.9)
+14 9876536 cif then cfi
+15 0x4002E00000000000 bits of 7.0/2.0 (3.5 exact)
+16 0x4002800000000000 bits of 6.0/3.0 (2.0 exact)
+17 0x3FFFAAAAAAAAAAAB bits of 1.0/3.0 (rounded)
+0o27 0x600D main's result

@@ -1,0 +1,32 @@
+; c2start.cal: bare-metal start for ACK C code on cray2sim (CRAY-2 CAL).
+; The CRAY-2 counterpart of cray1/start.s. Sets ACK's registers (A7 stack, A6 local base,
+; heap pointer in Local Memory word 0, standing in for the X-MP's A5), pushes argc, argv and
+; envp as 0, calls main, stores main's result in word 0o20027 and exits with code 1.
+; Error stops (ACK run-time errors): EXIT 2 stack overflow, 3 integer divide by zero, 4 range,
+; 5 float divide by zero, 6 array bound, 7 case, 8 bad goto, 9 set, 10 bad monitor call.
+        A7 0o1000000            ; stack grows down from word 256K
+        A6 0o400000
+        [0] A6                  ; heap from word 128K (X-MP A5, ACK's heap pointer)
+        [1] A6                  ; B01 starts with something harmless
+        A1 3
+        A7 A7-A1
+        S1 0
+        (A7) S1                 ; argc, argv, envp
+        (A7,1) S1
+        (A7,2) S1
+        [2] A7
+        A6 [2]                  ; A6 = A7
+        A5 G_amain
+        J A5                    ; call main (return parcel address in A5)
+        A1 0o20027
+        (A1) S7                 ; main's result
+        EXIT 1
+G_aestack: EXIT 2
+G_aeidivz: EXIT 3
+G_aerange: EXIT 4
+G_aefdivz: EXIT 5
+G_aearray: EXIT 6
+G_aecase: EXIT 7
+G_aebadgto: EXIT 8
+G_aeset: EXIT 9
+G_aebadmon: EXIT 10

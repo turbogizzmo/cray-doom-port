@@ -1,0 +1,6 @@
+work/
+vendor/
+*.wad
+*.ppm
+__pycache__/
+.DS_Store
