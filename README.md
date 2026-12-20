@@ -17,6 +17,33 @@ It was compiled on the simulated Cray itself by Cray Standard C.
 This is a hobby project. It is not affiliated with or endorsed by Hewlett Packard Enterprise (which
 owns the Cray name), id Software or ZeniMax. No Cray software, documentation or binaries are included.
 
+## Why
+
+"But can it run Doom?" is one of the internet's longest-running jokes. Since id released the
+source in 1997, people have got Doom running on whatever seems least likely to run it:
+calculators, printers, ATMs, oscilloscopes, even a pregnancy test's display. Nobody does it
+because it is a good way to play Doom. The fun is the challenge of getting a 1993 PC game to
+work on hardware that was never meant for it.
+
+A Cray supercomputer is a good challenge for the opposite reason to most of them. It is not too
+small; it is too strange:
+- **No graphics.** A Cray had no screen or keyboard of its own. People used it through a
+  front-end computer and got their results back as files and printouts. Here Doom draws into
+  memory and writes its frames out as image files, or as text for the console.
+- **No 8-bit bytes in hardware.** Memory is addressed in 64-bit words. A C `char *` is a word
+  address with the byte number in its top 3 bits, so byte-handling code has to be read carefully.
+- **Everything is 64 bits.** `short`, `int` and `long` are all 64 bits, and the machine is
+  big-endian. Doom reads 16- and 32-bit little-endian structures straight from its WAD file and
+  relies on 32-bit numbers wrapping around.
+- **Right shifts fill with zeros,** even for negative numbers, and Doom's fixed-point maths
+  shifts negative numbers everywhere. About 250 shifts had to change.
+- **Slow, by today's standards.** A machine that cost millions of dollars now runs in a
+  simulator on a laptop, at about 2 frames a second.
+
+Almost no Cray hardware still runs, so this port runs on simulators, under the operating
+systems and compilers Cray shipped. The aim was not just to get it running but to prove it
+right: the game must play out exactly as it does on a PC, tic for tic.
+
 ## Contents
 
 | Path | What it is |
