@@ -205,6 +205,13 @@ void I_InitGraphics(void)
 	ascii = 1;
     if (M_CheckParm ("-noesc"))
 	noesc = 1;
+#ifdef __cos
+    // CRAY (COS): frames are always printed as plain text. The station is not an ANSI
+    // terminal, and its input line holds about 72 characters, room for few arguments.
+    noesc = 1;
+    if (!ppmdir)
+	ascii = 1;
+#endif
     if (M_CheckParm ("-ansi"))
 	ascii = 2;
     p = M_CheckParm ("-frames");
@@ -212,6 +219,6 @@ void I_InitGraphics(void)
 	maxframes = atoi (myargv[p + 1]);
     starttime = I_GetTime ();
     i_writing_frame = Wanted (0);
-    if (ascii)
+    if (ascii && !noesc)
 	printf ("\033[2J");
 }

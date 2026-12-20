@@ -37,8 +37,10 @@ rcsid[] = "$Id: w_wad.c,v 1.5 1997/02/03 16:47:57 b1 Exp $";
 #include <sys/stat.h>	// CRAY: not in ACK's COS library
 #endif
 #endif
-#ifndef O_BINARY
-#define O_BINARY		0	// CRAY: ACK's COS library has a real O_BINARY
+#if !defined(O_BINARY) && !defined(__cos)
+// CRAY: ACK's COS library has a real O_BINARY, an enum constant in <unistd.h> (so
+// #ifdef cannot see it). Without it COS reads the WAD as text and changes the bytes.
+#define O_BINARY		0
 #endif
 
 #include "doomtype.h"

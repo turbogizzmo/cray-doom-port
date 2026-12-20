@@ -6,7 +6,7 @@ cd /doom/work/ack || exit 1
 rm -f *.o errors.txt
 for c in /doom/src/*.c /doom/cos/coslib.c; do
   b=$(basename $c .c)
-  ack -mcos -c -O -DNORMALUNIX -I/doom/src -o $b.o $c >> errors.txt 2>&1 || echo "FAIL $b"
+  ack -mcos -c -O $ACKFLAGS -DNORMALUNIX -I/doom/src -o $b.o $c >> errors.txt 2>&1 || echo "FAIL $b"
 done
 ack -mcos -c -o rtc.o /doom/cos/rtc.s >> errors.txt 2>&1 || echo "FAIL rtc"
 ack -mcos -.c -o doom *.o >> errors.txt 2>&1 && ls -l doom.abs

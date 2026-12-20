@@ -28,6 +28,7 @@ static const char
 rcsid[] = "$Id: r_plane.c,v 1.4 1997/02/03 16:47:55 b1 Exp $";
 
 #include <stdlib.h>
+#include <stdio.h>	// CRAY: printf in the RENDERTRACE test code
 
 #include "i_system.h"
 #include "z_zone.h"
@@ -173,6 +174,15 @@ R_MapPlane
     ds_x1 = x1;
     ds_x2 = x2;
 
+#ifdef RENDERTRACE	// CRAY: test code, prints the first floor and ceiling spans drawn
+    {
+	static int n;
+	if (n++ < 16)
+	    printf ("S %d %d %d dist %d xfrac %d yfrac %d xstep %d ystep %d len %d ang %d light %d bx %d by %d\n",
+		    y, x1, x2, distance, ds_xfrac, ds_yfrac, ds_xstep, ds_ystep, length,
+		    (int)angle, index, basexscale, baseyscale);
+    }
+#endif
     // high or low detail
     spanfunc ();	
 }

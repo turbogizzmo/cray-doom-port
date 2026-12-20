@@ -9,7 +9,7 @@ set -u
 S=${CRAYSIM:-/cray-sim}
 COSDISKS=${COSDISKS:?set COSDISKS to the folder of installed COS 1.17 disk images}
 W=/root/cosrun
-ARGS=${*:-"'-timedemo','demo1','-ascii','-noesc','-frames','3','-mb','4'"}
+ARGS=${*:-"'-timedemo','demo1','-nowipe','-every','35','-frames','106'"}
 STATION=4; IOP=1
 screen() { tmux capture-pane -t "cray:$1.0" -pS - 2>/dev/null; }
 wait_for() { local t=${3:-900}; while [ $t -gt 0 ]; do screen $1 | grep -q -- "$2" && return 0; sleep 2; t=$((t-2)); done; echo "TIMEOUT waiting for '$2' on $1"; return 1; }
@@ -21,7 +21,12 @@ type_at() {   # one key at a time, the simulated consoles drop bursts
 }
 step() { wait_for $1 "$2" || exit 1; type_at $1 "$3"; }
 
-pkill -x cray_sim 2>/dev/null; tmux kill-server 2>/dev/null; sleep 1
+# Stop a previous run of this script (the container has no ps or pkill). The simulator goes
+# first, with KILL because it ignores TERM, as it reopens console sessions that die; then
+# tmux and the console clients.
+killall_named() { local p c; for p in /proc/[0-9]*; do c=$(tr '\0' ' ' < $p/cmdline 2>/dev/null); case "$c" in $1) kill -9 ${p#/proc/} 2>/dev/null;; esac; done; }
+killall_named 'cray_sim cos_117_tmux.cfg*'; sleep 2
+tmux kill-server 2>/dev/null; killall_named 'telnet localhost 2000*'; sleep 1
 rm -rf $W; mkdir -p $W/dump $W/tape $W/disk
 cp $S/cos_117_tmux.cfg $S/run_tmux $S/boot_tape.tap $W/
 cp /doom/work/cos-exp_disk.img $W/exp_disk.img

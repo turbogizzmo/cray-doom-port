@@ -107,7 +107,7 @@ M_DrawText
 //
 // M_WriteFile
 //
-#ifndef O_BINARY
+#if !defined(O_BINARY) && !defined(__cos)	// CRAY: see w_wad.c
 #define O_BINARY 0
 #endif
 

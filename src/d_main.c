@@ -827,6 +827,17 @@ void D_DoomMain (void)
     int             p;
     char                    file[256];
 
+#if defined(__cray) && !defined(_CRAY)
+    // CRAY (ACK on COS): ACK's static initialisers get the address of an array element
+    // wrong (&a[n] comes out as &a[8n]; tested with cray1/reltest.c), so the three in
+    // Doom are set again here.
+    {
+	extern boolean	mousearray[], joyarray[], *mousebuttons, *joybuttons;
+	finecosine = &finesine[FINEANGLES/4];
+	mousebuttons = &mousearray[1];
+	joybuttons = &joyarray[1];
+    }
+#endif
     FindResponseFile ();
 	
     IdentifyVersion ();

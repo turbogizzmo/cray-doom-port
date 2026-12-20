@@ -90,7 +90,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/crayport.h src/crayport.h
 +#endif
 diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/d_main.c src/d_main.c
 --- vendor/id-DOOM/linuxdoom-1.10/d_main.c	2026-12-20 09:06:39
-+++ src/d_main.c	2026-12-20 11:03:03
++++ src/d_main.c	2026-12-20 14:28:30
 @@ -36,7 +36,9 @@
  #include <stdlib.h>
  #include <unistd.h>
@@ -208,6 +208,24 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/d_main.c src/d_main.c
  }
  
  //
+@@ -798,6 +827,17 @@
+     int             p;
+     char                    file[256];
+ 
++#if defined(__cray) && !defined(_CRAY)
++    // CRAY (ACK on COS): ACK's static initialisers get the address of an array element
++    // wrong (&a[n] comes out as &a[8n]; tested with cray1/reltest.c), so the three in
++    // Doom are set again here.
++    {
++	extern boolean	mousearray[], joyarray[], *mousebuttons, *joybuttons;
++	finecosine = &finesine[FINEANGLES/4];
++	mousebuttons = &mousearray[1];
++	joybuttons = &joyarray[1];
++    }
++#endif
+     FindResponseFile ();
+ 	
+     IdentifyVersion ();
 diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/d_net.c src/d_net.c
 --- vendor/id-DOOM/linuxdoom-1.10/d_net.c	2026-12-20 09:06:39
 +++ src/d_net.c	2026-12-20 09:50:30
@@ -2031,7 +2049,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/i_sound.c src/i_sound.c
 +int I_QrySongPlaying(int handle)	{ (void)handle; return 0; }
 diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/i_system.c src/i_system.c
 --- vendor/id-DOOM/linuxdoom-1.10/i_system.c	2026-12-20 09:06:39
-+++ src/i_system.c	2026-12-20 10:11:23
++++ src/i_system.c	2026-12-20 13:13:21
 @@ -39,6 +39,7 @@
  
  #include "d_net.h"
@@ -2040,18 +2058,22 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/i_system.c src/i_system.c
  
  #ifdef __GNUG__
  #pragma implementation "i_system.h"
-@@ -48,7 +49,9 @@
+@@ -48,7 +49,13 @@
  
  
  
 -int	mb_used = 6;
 +// CRAY: a short or int takes 8 bytes on a Cray, so the level data needs more room
 +// than on a PC. -mb N sets the zone size in megabytes.
++#ifdef __cos
++int	mb_used = 4;	// CRAY (COS): the job field also holds the whole WAD
++#else
 +int	mb_used = 24;
++#endif
  
  
  void
-@@ -75,6 +78,9 @@
+@@ -75,6 +82,9 @@
  
  byte* I_ZoneBase (int*	size)
  {
@@ -2061,7 +2083,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/i_system.c src/i_system.c
      *size = mb_used*1024*1024;
      return (byte *) malloc (*size);
  }
-@@ -85,8 +91,24 @@
+@@ -85,8 +95,24 @@
  // I_GetTime
  // returns time in 1/70th second tics
  //
@@ -2086,7 +2108,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/i_system.c src/i_system.c
      struct timeval	tp;
      struct timezone	tzp;
      int			newtics;
-@@ -98,6 +120,7 @@
+@@ -98,6 +124,7 @@
      newtics = (tp.tv_sec-basetime)*TICRATE + tp.tv_usec*TICRATE/1000000;
      return newtics;
  }
@@ -2094,7 +2116,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/i_system.c src/i_system.c
  
  
  
-@@ -128,8 +151,10 @@
+@@ -128,8 +155,10 @@
  #ifdef SGI
      sginap(1);                                           
  #else
@@ -2109,8 +2131,8 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/i_system.c src/i_system.c
  #endif
 diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/i_video.c src/i_video.c
 --- vendor/id-DOOM/linuxdoom-1.10/i_video.c	2026-12-20 09:06:39
-+++ src/i_video.c	2026-12-20 10:51:58
-@@ -1,1050 +1,217 @@
++++ src/i_video.c	2026-12-20 14:45:06
+@@ -1,1050 +1,224 @@
 -// Emacs style mode select   -*- C++ -*- 
 +// Emacs style mode select   -*- C++ -*-
  //-----------------------------------------------------------------------------
@@ -3294,6 +3316,13 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/i_video.c src/i_video.c
 +	ascii = 1;
 +    if (M_CheckParm ("-noesc"))
 +	noesc = 1;
++#ifdef __cos
++    // CRAY (COS): frames are always printed as plain text. The station is not an ANSI
++    // terminal, and its input line holds about 72 characters, room for few arguments.
++    noesc = 1;
++    if (!ppmdir)
++	ascii = 1;
++#endif
 +    if (M_CheckParm ("-ansi"))
 +	ascii = 2;
 +    p = M_CheckParm ("-frames");
@@ -3301,7 +3330,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/i_video.c src/i_video.c
 +	maxframes = atoi (myargv[p + 1]);
 +    starttime = I_GetTime ();
 +    i_writing_frame = Wanted (0);
-+    if (ascii)
++    if (ascii && !noesc)
 +	printf ("\033[2J");
  }
 -
@@ -3515,7 +3544,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/m_menu.c src/m_menu.c
      }
 diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/m_misc.c src/m_misc.c
 --- vendor/id-DOOM/linuxdoom-1.10/m_misc.c	2026-12-20 09:06:39
-+++ src/m_misc.c	2026-12-20 12:42:35
++++ src/m_misc.c	2026-12-20 12:54:02
 @@ -27,7 +27,9 @@
  static const char
  rcsid[] = "$Id: m_misc.c,v 1.6 1997/02/03 22:45:10 b1 Exp $";
@@ -3536,6 +3565,15 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/m_misc.c src/m_misc.c
  	if (x+w > SCREENWIDTH)
  	    break;
  	if (direct)
+@@ -105,7 +107,7 @@
+ //
+ // M_WriteFile
+ //
+-#ifndef O_BINARY
++#if !defined(O_BINARY) && !defined(__cos)	// CRAY: see w_wad.c
+ #define O_BINARY 0
+ #endif
+ 
 @@ -142,15 +144,22 @@
    byte**	buffer )
  {
@@ -6223,8 +6261,16 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_main.c src/r_main.c
  	
 diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_plane.c src/r_plane.c
 --- vendor/id-DOOM/linuxdoom-1.10/r_plane.c	2026-12-20 09:06:39
-+++ src/r_plane.c	2026-12-20 09:53:36
-@@ -126,13 +126,13 @@
++++ src/r_plane.c	2026-12-20 14:05:13
+@@ -28,6 +28,7 @@
+ rcsid[] = "$Id: r_plane.c,v 1.4 1997/02/03 16:47:55 b1 Exp $";
+ 
+ #include <stdlib.h>
++#include <stdio.h>	// CRAY: printf in the RENDERTRACE test code
+ 
+ #include "i_system.h"
+ #include "z_zone.h"
+@@ -126,13 +127,13 @@
      angle_t	angle;
      fixed_t	distance;
      fixed_t	length;
@@ -6240,7 +6286,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_plane.c src/r_plane.c
      {
  	I_Error ("R_MapPlane: %i, %i at %i",x1,x2,y);
      }
-@@ -153,7 +153,7 @@
+@@ -153,7 +154,7 @@
      }
  	
      length = FixedMul (distance,distscale[x1]);
@@ -6249,7 +6295,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_plane.c src/r_plane.c
      ds_xfrac = viewx + FixedMul(finecosine[angle], length);
      ds_yfrac = -viewy - FixedMul(finesine[angle], length);
  
-@@ -161,7 +161,7 @@
+@@ -161,7 +162,7 @@
  	ds_colormap = fixedcolormap;
      else
      {
@@ -6258,7 +6304,23 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_plane.c src/r_plane.c
  	
  	if (index >= MAXLIGHTZ )
  	    index = MAXLIGHTZ-1;
-@@ -201,7 +201,7 @@
+@@ -173,6 +174,15 @@
+     ds_x1 = x1;
+     ds_x2 = x2;
+ 
++#ifdef RENDERTRACE	// CRAY: test code, prints the first floor and ceiling spans drawn
++    {
++	static int n;
++	if (n++ < 16)
++	    printf ("S %d %d %d dist %d xfrac %d yfrac %d xstep %d ystep %d len %d ang %d light %d bx %d by %d\n",
++		    y, x1, x2, distance, ds_xfrac, ds_yfrac, ds_xstep, ds_ystep, length,
++		    (int)angle, index, basexscale, baseyscale);
++    }
++#endif
+     // high or low detail
+     spanfunc ();	
+ }
+@@ -201,7 +211,7 @@
      memset (cachedheight, 0, sizeof(cachedheight));
  
      // left to right mapping
@@ -6267,7 +6329,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_plane.c src/r_plane.c
  	
      // scale will be unit scale at SCREENWIDTH/2 distance
      basexscale = FixedDiv (finecosine[angle],centerxfrac);
-@@ -395,7 +395,7 @@
+@@ -395,7 +405,7 @@
  	// sky flat
  	if (pl->picnum == skyflatnum)
  	{
@@ -6276,7 +6338,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_plane.c src/r_plane.c
  	    
  	    // Sky is allways drawn full bright,
  	    //  i.e. colormaps[0] is used.
-@@ -410,7 +410,7 @@
+@@ -410,7 +420,7 @@
  
  		if (dc_yl <= dc_yh)
  		{
@@ -6285,7 +6347,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_plane.c src/r_plane.c
  		    dc_x = x;
  		    dc_source = R_GetColumn(skytexture, angle);
  		    colfunc ();
-@@ -425,7 +425,7 @@
+@@ -425,7 +435,7 @@
  				   PU_STATIC);
  	
  	planeheight = abs(pl->height-viewz);
@@ -6296,8 +6358,16 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_plane.c src/r_plane.c
  	    light = LIGHTLEVELS-1;
 diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_segs.c src/r_segs.c
 --- vendor/id-DOOM/linuxdoom-1.10/r_segs.c	2026-12-20 09:06:39
-+++ src/r_segs.c	2026-12-20 09:59:31
-@@ -105,7 +105,7 @@
++++ src/r_segs.c	2026-12-20 14:05:13
+@@ -30,6 +30,7 @@
+ 
+ 
+ #include <stdlib.h>
++#include <stdio.h>	// CRAY: printf in the RENDERTRACE test code
+ 
+ #include "i_system.h"
+ 
+@@ -105,7 +106,7 @@
    int		x1,
    int		x2 )
  {
@@ -6306,7 +6376,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_segs.c src/r_segs.c
      column_t*	col;
      int		lightnum;
      int		texnum;
-@@ -119,7 +119,7 @@
+@@ -119,7 +120,7 @@
      backsector = curline->backsector;
      texnum = texturetranslation[curline->sidedef->midtexture];
  	
@@ -6315,7 +6385,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_segs.c src/r_segs.c
  
      if (curline->v1->y == curline->v2->y)
  	lightnum--;
-@@ -166,7 +166,7 @@
+@@ -166,7 +167,7 @@
  	{
  	    if (!fixedcolormap)
  	    {
@@ -6324,7 +6394,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_segs.c src/r_segs.c
  
  		if (index >=  MAXLIGHTSCALE )
  		    index = MAXLIGHTSCALE-1;
-@@ -175,7 +175,7 @@
+@@ -175,7 +176,7 @@
  	    }
  			
  	    sprtopscreen = centeryfrac - FixedMul(dc_texturemid, spryscale);
@@ -6333,7 +6403,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_segs.c src/r_segs.c
  	    
  	    // draw the texture
  	    col = (column_t *)( 
-@@ -206,7 +206,7 @@
+@@ -206,7 +207,7 @@
  void R_RenderSegLoop (void)
  {
      angle_t		angle;
@@ -6342,7 +6412,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_segs.c src/r_segs.c
      int			yl;
      int			yh;
      int			mid;
-@@ -219,7 +219,7 @@
+@@ -219,7 +220,7 @@
      for ( ; rw_x < rw_stopx ; rw_x++)
      {
  	// mark floor / ceiling areas
@@ -6351,7 +6421,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_segs.c src/r_segs.c
  
  	// no space above wall?
  	if (yl < ceilingclip[rw_x]+1)
-@@ -240,7 +240,7 @@
+@@ -240,7 +241,7 @@
  	    }
  	}
  		
@@ -6360,7 +6430,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_segs.c src/r_segs.c
  
  	if (yh >= floorclip[rw_x])
  	    yh = floorclip[rw_x]-1;
-@@ -262,18 +262,18 @@
+@@ -262,18 +263,18 @@
  	if (segtextured)
  	{
  	    // calculate texture offset
@@ -6383,7 +6453,23 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_segs.c src/r_segs.c
  	}
  	
  	// draw the wall tiers
-@@ -294,7 +294,7 @@
+@@ -284,6 +285,15 @@
+ 	    dc_yh = yh;
+ 	    dc_texturemid = rw_midtexturemid;
+ 	    dc_source = R_GetColumn(midtexture,texturecolumn);
++#ifdef RENDERTRACE	// CRAY: test code, prints the first wall columns drawn
++	    {
++		static int n;
++		if (n++ < 16)
++		    printf ("C %d %d %d iscale %d mid %d tcol %d off %d dist %d scale %d light %d src %d %d\n",
++			    dc_x, dc_yl, dc_yh, dc_iscale, dc_texturemid, texturecolumn, rw_offset,
++			    rw_distance, rw_scale, index, dc_source[0], dc_source[1]);
++	    }
++#endif
+ 	    colfunc ();
+ 	    ceilingclip[rw_x] = viewheight;
+ 	    floorclip[rw_x] = -1;
+@@ -294,7 +304,7 @@
  	    if (toptexture)
  	    {
  		// top wall
@@ -6392,7 +6478,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_segs.c src/r_segs.c
  		pixhigh += pixhighstep;
  
  		if (mid >= floorclip[rw_x])
-@@ -322,7 +322,7 @@
+@@ -322,7 +332,7 @@
  	    if (bottomtexture)
  	    {
  		// bottom wall
@@ -6401,7 +6487,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_segs.c src/r_segs.c
  		pixlow += pixlowstep;
  
  		// no space above wall?
-@@ -398,15 +398,15 @@
+@@ -398,15 +408,15 @@
      linedef->flags |= ML_MAPPED;
      
      // calculate rw_distance for scale calculation
@@ -6421,7 +6507,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_segs.c src/r_segs.c
      rw_distance = FixedMul (hyp, sineval);
  		
  	
-@@ -618,22 +618,22 @@
+@@ -618,22 +628,22 @@
  
      if (segtextured)
      {
@@ -6449,7 +6535,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_segs.c src/r_segs.c
  	
  	// calculate light table
  	//  use different light tables
-@@ -641,7 +641,7 @@
+@@ -641,7 +651,7 @@
  	// OPTIMIZE: get rid of LIGHTSEGSHIFT globally
  	if (!fixedcolormap)
  	{
@@ -6458,7 +6544,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_segs.c src/r_segs.c
  
  	    if (curline->v1->y == curline->v2->y)
  		lightnum--;
-@@ -677,29 +677,29 @@
+@@ -677,29 +687,29 @@
  
      
      // calculate incremental stepping values for texture edges
@@ -6496,7 +6582,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_segs.c src/r_segs.c
  	    pixlowstep = -FixedMul (rw_scalestep,worldlow);
  	}
      }
-@@ -718,7 +718,7 @@
+@@ -718,7 +728,7 @@
      if ( ((ds_p->silhouette & SIL_TOP) || maskedtexture)
  	 && !ds_p->sprtopclip)
      {
@@ -6505,7 +6591,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/r_segs.c src/r_segs.c
  	ds_p->sprtopclip = lastopening - start;
  	lastopening += rw_stopx - start;
      }
-@@ -726,7 +726,7 @@
+@@ -726,7 +736,7 @@
      if ( ((ds_p->silhouette & SIL_BOTTOM) || maskedtexture)
  	 && !ds_p->sprbottomclip)
      {
@@ -7128,8 +7214,8 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/v_video.c src/v_video.c
      }
 diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/w_wad.c src/w_wad.c
 --- vendor/id-DOOM/linuxdoom-1.10/w_wad.c	2026-12-20 09:06:39
-+++ src/w_wad.c	2026-12-20 11:44:01
-@@ -31,12 +31,15 @@
++++ src/w_wad.c	2026-12-20 12:53:55
+@@ -31,10 +31,15 @@
  #include <sys/types.h>
  #include <string.h>
  #include <unistd.h>
@@ -7138,18 +7224,17 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/w_wad.c src/w_wad.c
  #include <fcntl.h>
 -#include <sys/stat.h>
 -#include <alloca.h>
--#define O_BINARY		0
 +#ifndef __cos
 +#include <sys/stat.h>	// CRAY: not in ACK's COS library
++#endif
++#endif
++#if !defined(O_BINARY) && !defined(__cos)
++// CRAY: ACK's COS library has a real O_BINARY, an enum constant in <unistd.h> (so
++// #ifdef cannot see it). Without it COS reads the WAD as text and changes the bytes.
+ #define O_BINARY		0
  #endif
-+#endif
-+#ifndef O_BINARY
-+#define O_BINARY		0	// CRAY: ACK's COS library has a real O_BINARY
-+#endif
  
- #include "doomtype.h"
- #include "m_swap.h"
-@@ -71,6 +74,7 @@
+@@ -71,6 +76,7 @@
      while (*s) { *s = toupper(*s); s++; }
  }
  
@@ -7157,7 +7242,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/w_wad.c src/w_wad.c
  int filelength (int handle) 
  { 
      struct stat	fileinfo;
-@@ -80,6 +84,14 @@
+@@ -80,6 +86,14 @@
  
      return fileinfo.st_size;
  }
@@ -7172,7 +7257,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/w_wad.c src/w_wad.c
  
  
  void
-@@ -137,18 +149,54 @@
+@@ -137,18 +151,54 @@
  int			reloadlump;
  char*			reloadname;
  
@@ -7230,7 +7315,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/w_wad.c src/w_wad.c
      
      // open the file and add to directory
  
-@@ -172,20 +220,33 @@
+@@ -172,20 +222,33 @@
      if (strcmpi (filename+strlen(filename)-3 , "wad" ) )
      {
  	// single lump file
@@ -7269,7 +7354,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/w_wad.c src/w_wad.c
  	    {
  		I_Error ("Wad file %s doesn't have IWAD "
  			 "or PWAD id\n", filename);
-@@ -193,13 +254,17 @@
+@@ -193,13 +256,17 @@
  	    
  	    // ???modifiedgame = true;		
  	}
@@ -7293,7 +7378,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/w_wad.c src/w_wad.c
      }
  
      
-@@ -212,14 +277,32 @@
+@@ -212,14 +279,32 @@
      lump_p = &lumpinfo[startlump];
  	
      storehandle = reloadname ? -1 : handle;
@@ -7330,7 +7415,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/w_wad.c src/w_wad.c
  	
      if (reloadname)
  	close (handle);
-@@ -235,13 +318,14 @@
+@@ -235,13 +320,14 @@
  //
  void W_Reload (void)
  {
@@ -7348,7 +7433,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/w_wad.c src/w_wad.c
  	
      if (!reloadname)
  	return;
-@@ -249,12 +333,11 @@
+@@ -249,12 +335,11 @@
      if ( (handle = open (reloadname,O_RDONLY | O_BINARY)) == -1)
  	I_Error ("W_Reload: couldn't open %s",reloadname);
  
@@ -7366,7 +7451,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/w_wad.c src/w_wad.c
      read (handle, fileinfo, length);
      
      // Fill in lumpinfo
-@@ -262,14 +345,15 @@
+@@ -262,14 +347,15 @@
  	
      for (i=reloadlump ;
  	 i<reloadlump+lumpcount ;
@@ -7385,7 +7470,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/w_wad.c src/w_wad.c
  	
      close (handle);
  }
-@@ -350,36 +434,25 @@
+@@ -350,36 +436,25 @@
  
  int W_CheckNumForName (char* name)
  {
@@ -7429,7 +7514,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/w_wad.c src/w_wad.c
  	{
  	    return lump_p - lumpinfo;
  	}
-@@ -444,6 +517,13 @@
+@@ -444,6 +519,13 @@
  	
      // ??? I_BeginRead ();
  	
@@ -7443,7 +7528,7 @@ diff -ruN -x CVS vendor/id-DOOM/linuxdoom-1.10/w_wad.c src/w_wad.c
      if (l->handle == -1)
      {
  	// reloadable file, so use open / read / close
-@@ -479,7 +559,7 @@
+@@ -479,7 +561,7 @@
  {
      byte*	ptr;
  

@@ -1,16 +1,19 @@
 # Cray Doom Port
 
-Does Doom run on a Cray? **Yes.** id Software's Doom runs on a simulated Cray SV1 under UNICOS 10.
-It was compiled on the simulated Cray itself by Cray Standard C.
+Does Doom run on a Cray? **Yes.** id Software's Doom runs on two simulated Crays:
+- a **Cray SV1 under UNICOS 10** (1990s), compiled on the simulated Cray itself by Cray Standard C;
+- a **Cray X-MP under COS 1.17** (1980s), cross-compiled with Kevin Jordan's ACK C compiler. The
+  X-MP has no screen, so Doom prints its frames as text on the station console.
 
 ![Demo 1 on the simulated SV1](frames/demo1-cray-sv1.gif)
 
 - **The program:** id's 1997 Linux source release (linuxdoom-1.10), playing demo 1 of the
   shareware episode.
-- **Correct:** over all 5,026 game tics of the demo, the Cray's per-tic trace is identical to that
-  of an ordinary PC build. The frames drawn on the Cray are identical too (below).
+- **Correct:** over all 5,026 game tics of the demo, the SV1's per-tic trace is identical to that
+  of an ordinary PC build. The frames drawn on the SV1 are identical too, and so are the text
+  frames the X-MP printed (below).
 - **Also here:**
-  - work towards an X-MP under COS 1.17 and a bare CRAY-1, with a C cross-compiler;
+  - tests that run ACK-compiled C on a bare CRAY-1, with no operating system;
   - an experimental route to the CRAY-2, a machine for which no compiler, operating system or
     program survives.
 
@@ -53,7 +56,7 @@ right: the game must play out exactly as it does on a PC, tic for tic.
 | `patches/ack/` | Two patches to Kevin Jordan's ACK (github.com/kej715/ack) that the X-MP build needs: exact 64-bit integer divide and remainder, and COS terminal I/O |
 | `cray/` | Scripts that run on the simulated SV1 under UNICOS. `build.sh` compiles and links; `run-demo.sh` plays the whole demo; `probe.c` measures the C types. |
 | `cos/` | The X-MP/COS build. `rtc.s` reads the clock and `coslib.c` holds two stubs. `make-disk.sh` makes the front-end disk; `run-cos.sh` deadstarts COS, logs in and runs Doom. |
-| `cray1/` | A bare-metal start for ACK-compiled C on a CRAY-1, with no operating system, and `c1test.c`, which tests the arithmetic Doom depends on |
+| `cray1/` | A bare-metal start for ACK-compiled C on a CRAY-1, with no operating system (`start.s`, `mkimage.py`), and tests: `c1test.c` (the arithmetic Doom depends on), `multest.c` (ACK's multiply), `divtest.c` (ACK's divide), `rdtest.c` (reading the WAD header), `reltest.c`/`reltest2.c` (static pointers) |
 | `cray2/` | Experimental: runs ACK-compiled C on a CRAY-2 emulator by translating X-MP code (see *The CRAY-2*) |
 | `tools/` | Host tools: the source rewriters `sra.py` and `angwrap.py` (run once), `host.sh` and `crayemu.h` for test builds on a PC or Mac, `ack-build.sh` for the COS cross-build, frame converters |
 | `frames/` | Frames drawn on the simulated SV1, and an animation of them |
@@ -163,10 +166,19 @@ line by line.
       - `-norender`: draw the 3-D view only on the frames that are written.
     - `i_system.c` takes `-mb N` for the size of the zone (the default is 24 MB).
 12. **COS only** (`#ifdef __cos`, the ACK compiler):
-    - There is no `<sys/stat.h>`.
+    - There is no `<sys/stat.h>`; `access` and `mkdir` are stubs (`cos/coslib.c`).
     - The WAD is the dataset `DOOMWAD`, read whole into memory (`WADMEMORY` in `w_wad.c`),
-      because COS datasets cannot be read backwards.
-    - The clock is the CPU's real-time clock (`cos/rtc.s`).
+      because COS datasets cannot be read backwards. Its size comes from the WAD header, so
+      the buffer is allocated once.
+    - `O_BINARY` is ACK's own. In ACK's `<unistd.h>` it is an enum constant, so id's
+      `#ifndef O_BINARY / #define O_BINARY 0` replaced it with 0, and COS read the WAD as
+      text, changing its bytes ("W_GetNumForName: PNAMES not found!").
+    - No defaults file: opening a dataset that does not exist makes an empty one, and
+      reading it never set end-of-file, so `M_LoadDefaults` looped for ever.
+    - `finecosine`, `mousebuttons` and `joybuttons` are set at start-up (see *Results on the simulated X-MP*).
+    - The clock is the CPU's real-time clock (`cos/rtc.s`, 105.26 MHz: 9.5 ns a clock period).
+    - Text output has no escape codes, and the zone is 4 MB, without being asked: the
+      station's input line holds about 72 characters, which leaves room for few arguments.
 
 **Tracing.** Compile `g_game.c` with `-DDOOMTRACE` and Doom prints one line per game tic: the
 player's position and angle, the index of the random-number generator, and a sum over every
@@ -210,14 +222,101 @@ frame written out.
   Against the plain PC build, 201 are identical. The other is frame 2900, with the same 2 shimmer
   pixels described above.
 
-## Older machines (in progress)
+## Results on the simulated X-MP
 
-- **X-MP under COS 1.17.** Kevin Jordan's ACK C compiler cross-compiles the same source
-  (`tools/ack-build.sh`; `#ifdef __cos` covers the differences listed above).
-  - The host builds that imitate ACK's code paths give the same trace as the reference.
-  - Runs on the simulated X-MP are in progress.
-- **A bare CRAY-1.** `cray1/start.s` and `cray1/mkimage.py` run ACK-compiled C on a CRAY-1 with no
-  operating system. `cray1/c1test.c` checks FixedMul, FixedDiv, bytes and floating point.
+**Doom runs on the simulated X-MP under COS 1.17** (one CPU, 4 M words of memory), and prints its
+frames as text on the station console. The source was cross-compiled with Kevin Jordan's ACK for
+COS (`tools/ack-build.sh`), whose types are: `char` 8 bits, **`short` 16 bits**, `int`, `long`,
+pointers and `double` 64 bits, with byte addresses.
+
+**ACK, as tested here.** Each of these was measured on the simulated CRAY-1 (`cray1/`):
+- ACK's right shift of a signed number is a logical shift too, so `SRA()` is used as on UNICOS.
+- ACK multiplies integers in the floating-point unit, which is exact only while the product fits
+  in 48 bits. `multest.c` found no errors for 24-bit operands and 1,734 wrong products in 2,000
+  for 28-bit ones. So `FixedMul` multiplies in 16-bit pieces when built by ACK.
+- ACK's run-time library divides integers in floating point too, which makes some exact
+  quotients one too small: `divtest.c` found `4196020/10` giving 419601.
+  `patches/ack/0002-crayxmp-libem-exact-integer-divide-and-remainder.patch` makes the divide and
+  remainder exact; the X-MP build needs it.
+- **ACK gets a static pointer to an array element wrong:** `&a[n]` in an initialiser becomes
+  `&a[8n]` (`reltest.c`). In Doom that sent `finecosine = &finesine[FINEANGLES/4]` outside the
+  table, so floors and ceilings lost their texture, and `mousebuttons` and `joybuttons` pointed
+  past their arrays. On ACK, `D_DoomMain` sets all three at start-up. This was found by printing
+  the first wall columns and floor spans drawn (`-DRENDERTRACE`) on COS and on a PC. It is not
+  yet fixed in ACK itself.
+
+**Running it.** `cos/make-disk.sh` makes a front-end disk holding the program and the WAD.
+`cos/run-cos.sh` deadstarts COS, logs in, fetches both, and types:
+```
+MEMORY,FL,USER.
+DOOM,'-timedemo','demo1','-nowipe','-every','250'.
+```
+`MEMORY,FL,USER.` gives the job the largest field COS allows: Doom needs about 1.3 M words (the
+program, the 4 MB WAD and a 4 MB zone).
+
+**Results:**
+- The whole of demo 1: `timed 5026 gametics in 187637 realtics`. That is 5,361 seconds, **0.94
+  frames a second**, about 93 minutes from typing `DOOM` to the end.
+- All 21 text frames printed (frames 0, 250, ..., 5000) are identical to a PC build's, row for row.
+- Doom ends a timed demo through `I_Error`, so COS then reports `AB025 - USER PROGRAM REQUESTED
+  ABORT`. That is expected.
+- The times are those of the simulator on an x86 Mac Pro, whose X-MP real-time clock follows the
+  host's. They are not the speed of a 1980s X-MP.
+
+Frame 1000 as the X-MP printed it (the station wraps the 80-column lines; shown unwrapped, with
+COS's sound-warning lines taken out):
+```
+;;-;--;:;-==-=-;;;-;--;:;-==-=-;;;-;--;:;-==-=-;;;-;--;:;-==-=-;;;-;--;:;-==-=-;
+;--::::,,:::::::,::::::::::::::,,:::::,,,:::::::,:::::,,:::::::,,:::::::::;-;-;;
+;--:,,:,,,,,,:,,,:::,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,:,,,,,,::,,,:=*+;-;;
+;--:,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,:=+=-;;;-
+;;:,;:::,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,:-=-;-;--;
+-;::--------;,;:;;===----;;;::::::,,,,,,,,......,..,.,..,...,,,..,,.,;-;:;+=;;;;
+;-=:;;-;--;--:-;-:;;-;------;;--==--=-;;-;:,,......................,;::;=+*=;--;
+;-=:;;;:;;;;;-=--;-==-----;;:;;;;;::::::;:,,:,,,..................,:,;=-====;---
+;--:;;-;--;---+==;========--;;-==-----;;:--;:,,,.........:--::,:::,:;;-;===--=;;
+;--:;;;;;;;;;=+=+;--===-----;:-----;;;:---;;;,:,;;:,,,,,:+%*=:,;::,,:;-;==--;;;;
+;--:;;;;;;;;;+%**;----------;:-----+========*;,,:=:,,;:;::;;,:,::,,,:;;;==--;-;;
+;-;:;;;::::;;+*++:;;---;;-;;::;;;;-=--;;--;;;-=;,,:::-*;.,,::,;;:,.,,:-;-=--;;;-
+;;:,:::::::-;=*++:::::::::::;:;;;;;;:::::-+;;-:,,:::::*+;;::,,,,::,,,,,:;---;-;;
+;;;:;;:::::::-+==;-;;---;---;-;---;:,::-=@@+=:,,:::::::::..,,,::::,,,:;;::;;;;-;
+;-=:----====+----:::;;;;;;;;::;::;----=+@@@@*-:::,:::;:,,..:::;;;;;:;:;---;;;=-;
+-;-:*********:-;-;=++====---;;;;;::;*+%@@*-@@#**:::,.,::. .:::;;;--;:;;:---=;---
+;--:%******++:;:;:::;::;;;;;;;;----;==+%=;;;%*==------;--:.,,:-------:-;;;-=-=;;
+;--:++++====--------==--------------**-;,,.,:;--====-----;,::;--------:;+-;-;;;-
+;--:------=======-------------------*+;-:,,,;-:;===--------;;----------;-+=;;-;;
+;;:;-;;--;;;----;;;;-;;--;;;----;;;;-;;--;;;----;;;;-;;--;;;----;;;;-;;--;;;----
+*+==+=+=--==+++=--------==*+*++*=++=;;=*+=;;=**===-=-----=-=+++=++++==+*=--+**+=
+*+==+=%-:::=++*-:::::;;;;=*++==+==+-,;%##%;,-*%+;:;:;:,-;:;===+***%*==*@=--+%#*=
+%++===%+--==++*+;;;;---===*=-=--===-,+@##@+,-*%+--=+==--=-:===***%**===#==--%#+-
+*++*+***+*+=++**+=+=+=++=++**++*+*=-,:*@@*:,-*+******+**-;:;=-+++%*===-%--:=%*=;
+```
+
+## A bare CRAY-1
+
+**Doom has not been run on the CRAY-1.** On the evidence so far it is feasible but slow, with less
+than 1 M words of memory to spare.
+- ACK's X-MP code uses only scalar instructions, which a CRAY-1 also has. `cray1/start.s` and
+  `cray1/mkimage.py` run ACK-compiled C on cray-sim's CRAY-1 (`cray1_run`, `CRAY1_MODE`), with
+  no operating system. `c1test.c` gets all ten of its results right (FixedMul, FixedDiv, the
+  signed shift, bytes, a 64-bit divide, floating point) and returns 0x600D.
+- **Memory:** a CRAY-1 had at most 1 M words. Doom's program (161 K words), the WAD without sounds
+  and music (422 K) and the screens (32 K) take about 615 K, which leaves about 430 K for the zone
+  and the stack.
+- **Still needed:** a bare-metal library (read, write, sbrk), the WAD preloaded into memory, lumps
+  used where they lie, and frames read back from a memory dump.
+
+## Not done
+
+- **The source changed after the SV1 run**, for the X-MP and for testing: COS-only and ACK-only
+  code, reading the defaults with `strtol`, trace code (compiled out), `-noesc` no longer printing
+  the screen-clear escape, and a guard around `<values.h>`. These were checked on a PC (the plain,
+  Cray-path, ACK-path and whole-WAD-in-memory builds all give the same trace for all 5,026 tics)
+  but not yet recompiled on UNICOS.
+- **Not tested:** saving and loading games, the PCX screenshot, keyboard input, the other demos,
+  the registered WADs, sound and network.
+- **Frame 2900:** on the 64-bit builds, the Cray's included, 2 pixels of a spectre's shimmer
+  differ from the plain PC build. Not traced further.
 
 ## The CRAY-2
 
@@ -272,7 +371,8 @@ Add `EXTRA="-D_CRAY"` for the Cray code paths, or `EXTRA="-D__cray"` for the ACK
 **On the simulated X-MP:**
 1. Build with `tools/ack-build.sh`.
 2. Make the disk with `cos/make-disk.sh`.
-3. Run with `cos/run-cos.sh`.
+3. Run with `cos/run-cos.sh`. With no arguments it plays three frames as a quick test; for the
+   whole demo give `"'-timedemo','demo1','-nowipe','-every','250'"`.
 
 The scripts' headers list the folders they expect.
 

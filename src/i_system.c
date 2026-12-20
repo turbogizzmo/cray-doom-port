@@ -51,7 +51,11 @@ rcsid[] = "$Id: m_bbox.c,v 1.1 1997/02/03 22:45:10 b1 Exp $";
 
 // CRAY: a short or int takes 8 bytes on a Cray, so the level data needs more room
 // than on a PC. -mb N sets the zone size in megabytes.
+#ifdef __cos
+int	mb_used = 4;	// CRAY (COS): the job field also holds the whole WAD
+#else
 int	mb_used = 24;
+#endif
 
 
 void

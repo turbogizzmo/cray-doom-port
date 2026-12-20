@@ -30,6 +30,7 @@ rcsid[] = "$Id: r_segs.c,v 1.3 1997/01/29 20:10:19 b1 Exp $";
 
 
 #include <stdlib.h>
+#include <stdio.h>	// CRAY: printf in the RENDERTRACE test code
 
 #include "i_system.h"
 
@@ -284,6 +285,15 @@ void R_RenderSegLoop (void)
 	    dc_yh = yh;
 	    dc_texturemid = rw_midtexturemid;
 	    dc_source = R_GetColumn(midtexture,texturecolumn);
+#ifdef RENDERTRACE	// CRAY: test code, prints the first wall columns drawn
+	    {
+		static int n;
+		if (n++ < 16)
+		    printf ("C %d %d %d iscale %d mid %d tcol %d off %d dist %d scale %d light %d src %d %d\n",
+			    dc_x, dc_yl, dc_yh, dc_iscale, dc_texturemid, texturecolumn, rw_offset,
+			    rw_distance, rw_scale, index, dc_source[0], dc_source[1]);
+	    }
+#endif
 	    colfunc ();
 	    ceilingclip[rw_x] = viewheight;
 	    floorclip[rw_x] = -1;
