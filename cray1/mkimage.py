@@ -18,10 +18,23 @@ w[0] = put(0, 16, 39, P)
 w[1] = put(0, 18, 35, base >> 4)
 w[2] = put(put(0, 18, 35, LA >> 4), 37, 39, MODE)
 w[3] = put(0, 16, 23, XA)
-data = open(abs_, 'rb').read()
-words = struct.unpack('>%dQ' % (len(data) // 8), data[:len(data) // 8 * 8])
+def unblock(raw):
+    # A COS absolute file is a blocked dataset: every 512-word block starts with a block
+    # control word, and record control words lie between the data words. The low 9 bits
+    # of each count the data words up to the next one. Without this, a program longer
+    # than one block was loaded with control words inside it.
+    w = struct.unpack('>%dQ' % (len(raw) // 8), raw[:len(raw) // 8 * 8])
+    out = []; i = 0
+    while i < len(w):
+        cw = w[i]; n = cw & 0x1ff
+        if cw >> 60 == 0o17: break
+        out += w[i + 1:i + 1 + n]; i += 1 + n
+    return out
+words = unblock(open(abs_, 'rb').read())
 k = next(i for i, x in enumerate(words) if x >> 60 == 0xE and (x & 0xffffffff) == 0o200)
+n = ((words[k] >> 36) & 0xffffff) - 1
+data = struct.pack('>%dQ' % len(words), *words)
 load = words[k] & 0xffffffff
-img = struct.pack('>16Q', *w) + bytes(8 * (base + load - 16)) + data[(k + 1) * 8:]
+img = struct.pack('>16Q', *w) + bytes(8 * (base + load - 16)) + data[(k + 1) * 8:(k + 1 + n) * 8]
 open(out, 'wb').write(img)
 print(out, len(img) // 8, 'words; program at word', oct(base))

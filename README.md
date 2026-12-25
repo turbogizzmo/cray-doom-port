@@ -1,9 +1,11 @@
 # Cray Doom Port
 
-Does Doom run on a Cray? **Yes.** id Software's Doom runs on two simulated Crays:
+Does Doom run on a Cray? **Yes.** id Software's Doom runs on three simulated Crays:
 - a **Cray SV1 under UNICOS 10** (1990s), compiled on the simulated Cray itself by Cray Standard C;
 - a **Cray X-MP under COS 1.17** (1980s), cross-compiled with Kevin Jordan's ACK C compiler. The
   X-MP has no screen, so Doom prints its frames as text on the station console.
+- a **bare CRAY-1** (1976), with no operating system at all, in 1 M words of memory, with the
+  same ACK compiler. Its text leaves the machine on an I/O channel.
 
 ![Demo 1 on the simulated SV1](frames/demo1-cray-sv1.gif)
 
@@ -12,10 +14,8 @@ Does Doom run on a Cray? **Yes.** id Software's Doom runs on two simulated Crays
 - **Correct:** over all 5,026 game tics of the demo, the SV1's per-tic trace is identical to that
   of an ordinary PC build. The frames drawn on the SV1 are identical too, and so are the text
   frames the X-MP printed (below).
-- **Also here:**
-  - tests that run ACK-compiled C on a bare CRAY-1, with no operating system;
-  - an experimental route to the CRAY-2, a machine for which no compiler, operating system or
-    program survives.
+- **Also here:** an experimental route to the CRAY-2, a machine for which no compiler, operating system or
+  program survives.
 
 This is a hobby project. It is not affiliated with or endorsed by Hewlett Packard Enterprise (which
 owns the Cray name), id Software or ZeniMax. No Cray software, documentation or binaries are included.
@@ -57,6 +57,7 @@ right: the game must play out exactly as it does on a PC, tic for tic.
 | `cray/` | Scripts that run on the simulated SV1 under UNICOS. `build.sh` compiles and links; `run-demo.sh` plays the whole demo; `probe.c` measures the C types. |
 | `cos/` | The X-MP/COS build. `rtc.s` reads the clock and `coslib.c` holds two stubs. `make-disk.sh` makes the front-end disk; `run-cos.sh` deadstarts COS, logs in and runs Doom. |
 | `cray1/` | A bare-metal start for ACK-compiled C on a CRAY-1, with no operating system (`start.s`, `mkimage.py`), and tests: `c1test.c` (the arithmetic Doom depends on), `multest.c` (ACK's multiply), `divtest.c` (ACK's divide), `rdtest.c` (reading the WAD header), `reltest.c`/`reltest2.c` (static pointers) |
+| `cray1/bare/` | Doom itself on the bare CRAY-1: start-up and channel output (`c1start.s`), the system calls ACK's C library needs (`c1lib.c`), the WAD held in memory (`c1wad.c`), per-frame check sums (`c1video.c`), the image builder (`mkc1doom.py`), build and run scripts, and `compare.py` and `opscan.py` |
 | `cray2/` | Experimental: runs ACK-compiled C on a CRAY-2 emulator by translating X-MP code (see *The CRAY-2*) |
 | `tools/` | Host tools: the source rewriters `sra.py` and `angwrap.py` (run once), `host.sh` and `crayemu.h` for test builds on a PC or Mac, `ack-build.sh` for the COS cross-build, frame converters |
 | `frames/` | Frames drawn on the simulated SV1, and an animation of them |
@@ -294,17 +295,112 @@ COS's sound-warning lines taken out):
 
 ## A bare CRAY-1
 
-**Doom has not been run on the CRAY-1.** On the evidence so far it is feasible but slow, with less
-than 1 M words of memory to spare.
-- ACK's X-MP code uses only scalar instructions, which a CRAY-1 also has. `cray1/start.s` and
-  `cray1/mkimage.py` run ACK-compiled C on cray-sim's CRAY-1 (`cray1_run`, `CRAY1_MODE`), with
-  no operating system. `c1test.c` gets all ten of its results right (FixedMul, FixedDiv, the
-  signed shift, bytes, a 64-bit divide, floating point) and returns 0x600D.
-- **Memory:** a CRAY-1 had at most 1 M words. Doom's program (161 K words), the WAD without sounds
-  and music (422 K) and the screens (32 K) take about 615 K, which leaves about 430 K for the zone
-  and the stack.
-- **Still needed:** a bare-metal library (read, write, sbrk), the WAD preloaded into memory, lumps
-  used where they lie, and frames read back from a memory dump.
+**Doom runs on the simulated bare CRAY-1**: no operating system, 1 M words of memory, the whole
+shareware WAD unchanged in that memory. It starts, loads the level and plays demo 1.
+
+- **Of the demo's 5,026 frames, 5,019 are identical, pixel for pixel, to the frames a PC build
+  draws.** 7 single frames differ, each followed by frames that are identical again, so the game
+  stayed in step to the end. All 21 frames printed as text are identical.
+- Nothing in `src/` was changed for it. Everything is in `cray1/bare/`.
+
+**The machine, and two limits on the claim.** It is cray-sim's `cray1_run` with `CRAY1_MODE=1
+CRAY_CHANNEL_BASE=2` and 1 M words (`cray1/bare/c1doom.cfg`). `cray1_run` loads a memory image
+whose word 0 is an exchange package and starts the processor.
+- It is the simulator's X-MP processor started from a CRAY-1 exchange package with CRAY-1 channel
+  numbers, so it would also run instructions a CRAY-1 does not have. `opscan.py` steps through
+  all 126 code sections of the linked program (149,075 instructions) and finds no vector
+  instruction and none of the operation codes the X-MP added. That checks what is in the file; it
+  is not a CRAY-1 logic simulation.
+- It counts instructions, not clock periods, so there is no simulated CRAY-1 time for the run.
+- Nothing was tested against a real CRAY-1.
+
+**Memory** (words; the machine has 1,048,576):
+
+| | Words |
+|---|---|
+| Below the base address (the exchange package is at word 0) | 4,096 |
+| Parameters, command line and status block | 128 |
+| The program: code, data and static arrays | 158,705 |
+| `doom1.wad`, whole and unchanged (4,196,020 bytes) | 524,503 |
+| Heap used: the 2 MB zone, four screens, the lump table and the rest | 301,800 |
+| Left between heap and stack at the end of a frame | 59,218 |
+
+The zone is 2 MB (`-mb 2`); the 4 MB of the COS build does not fit. On a PC the 64-bit test build
+plays the whole demo with 2 MB and fails with 1 MB.
+
+**How it works.**
+- **No file system:** `mkc1doom.py` puts the WAD in the memory image after the program and writes
+  its address and size into two words. Doom's COS code path reads the WAD whole into a buffer;
+  here the buffer is the WAD itself, so it is held once.
+- **Output on a channel:** `write` packs characters 8 to a word, and `c1chout` (in `c1start.s`)
+  sets channel 3's limit and address registers, waits for the channel's interrupt flag and
+  clears it. The simulator appends the words to `out.txt`.
+- **Stopping:** a stopped CRAY-1 program is a one-word loop, so `run.sh` watches a status block
+  in memory and ends the simulator when Doom has finished.
+- **Arithmetic:** nothing new. A CRAY-1 has no 64-bit integer multiply or divide instruction, and
+  ACK's code needs neither (see the X-MP section for the divide routines and the three ACK faults,
+  which apply here in the same way).
+- **A fix on the way:** ACK's absolute file is a blocked COS dataset with a control word every
+  512 words. `mkimage.py` did not remove them, which only worked while the test programs fitted
+  in one block. It does now.
+
+**How frames are checked.** With `-cksum`, every finished frame prints one line,
+`C <frame> <gametic> <s1> <s2> <palette sum>`, where `s1` and `s2` are running sums over the
+frame buffer taken as 8,000 words (`s1 += w; s2 += s1`). The reference is the plain PC build with
+the same `c1video.c` (`host-ref.sh`); `compare.py` compares the two outputs.
+
+**Results** (`-timedemo demo1 -nowipe -mb 2 -cksum -every 250`):
+- 5,019 of 5,026 frames identical; frames 605, 1927, 2365, 2746, 2900, 3065 and 3847 differ.
+- 21 text frames (every 250th) identical.
+- About 8.9 million instructions a frame; the first frame is finished after about 327 million.
+- The run took 3 h 15 min on a busy 12-core Mac. That is not a fair speed figure, and simulated
+  CRAY-1 time cannot be given.
+
+Frame 250 as it came out of channel 3: its check-sum line, the heading and the 24 lines of text.
+```
+C 250 251 0789347c4d4525d9 2f99685ce04c9957 32574215
+frame 250, gametic 251
+::::::;::;;;;=;:::::-:,:::;;::::::::--;:;-==-=-;;;-;--;:;-==-=-;;;-;--;:;-==-=-;
+;--:;:::::;::::::;:::::::;;::::::;;;::::::;::::::::::::::::::;;-+*+=--;::;;;;-;;
+;--:;;;;;;;;;;:::;;;;;::::;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;:::;-++%@#%+=--;-=**;-;;
+;--::;;;::::::::,,:::::::::::::::::::::::::::::::::::::::;-*#%+++=---=**%###;;;-
+;;:,:::,,,::,,,,:::::::,,,,::::::::::::::::::::::::::::;-*#%*==-=+*%#@@@##%*;--;
+-;::,,,,,,::::,,,::,::,,,,,:,:::,,,,:::::::::::::::,::-+==----=*@@@@@%%*+***;;;;
+;-=:,,,::::::::::,:::,,:::::::,,,,,,,,,,,,,,:,::,,,:-=-;;-+*#%+%#@##%***+***;--;
+;-=:,,,,,::::::::,,,,,,::::::,,::,,,,,,,:,,,,,,,,:;;;;-++#%*%*=*%#%%%***++++;---
+;--::;,,:::::::,,:::,,,,,,::,,,,,:::,,,,:--:,::::;;;-=++=**+*+=+%#%%%%*+++++-=;;
+;--::,,,::::;=::::;:;;::,,:,,,,,,::::::::,:;,,:;;;;;--===+*+*+=+%#%%%%*++*++;;;;
+;--:,::::-;;--,,,,::::::,,,,.,,,,,:::::::,,;=-;::;:;;-==-+++*+=+%#%%%%*++*++;-;;
+;-;:::::;-;:;-:,::;;;:::::::::::::=::::::,,::---=;:::;-=-+++*+=+%#%%%%*++*++;;;-
+;;:,:::::;::--::::;;;;;;;;;;;;:;;:::::::,,:,,;==-;::;;;::;-===-+%%%%%%*++*++;-;;
+;;;:;---;-;;;-;--------;;-;:,,:=-+,:::-+**+::==--:;;;;-=-=--;;;-=+++***++*++;;-;
+;-=:::::---------------::;;;;;;-=-;:==*@@@@+=;:-=:;:-----==+++==-;;--=--==++;=-;
+-;-::::::::------=====----------;:::*+@+;;%%+=:;--:;;;++---=+++****==--::;;-;---
+;--::::::;-====++============;;;::,----;;-;-:-;:,,:---;-=%*=-=++*%%%%**+==-;-=;;
+;--:,,,:,:=-:;=========--=;;:::::-=@=:,    ;:;--;-==-:;-;=*%%===+*%%***%**++;;;-
+;--:::;=;:--::-======--::==;;::::;**:=+=;-++=:--;;;-;;;==-;=*+====++++==-===;-;;
+;;:;-;;--;;;----;;;;-;;--;;;----;;;;-;;--;;;----;;;;-;;--;;;----;;;;-;;--;;;----
+*+==+=+=-=+=+++=--------==*+*++*=++=;;=++=;;=**===-=--;--=-=+++=++++==++=--+**+=
+*+==+=%+;;-=++*-:;::::-;;=*++==+==+-,;%***:,-*%+;:;:;::-;:;===+***%*==*@=--+%#*=
+%++===%+==+=++*=;;;;---===*=-=--===-,=%#@%=,-*%+--=+--===-:===***%**===@==--%#+-
+*++*+***+*+=++**+=+=+=++=++**++*+*=-,:%@@%:,-*+******+**-;:;=-+++%*===-%--:=%*=;
+```
+
+**The seven frames.** Only their check sums were compared, so how many pixels differ is not known.
+The PC builds were run again with the same check:
+- Frame 2746 is not fixed on a PC either: repeated runs of the same build give different sums. It
+  is a frame in which the palette changes.
+- Frames 2365 and 2900 match the PC's 64-bit build, which differs from the plain build in the same
+  way. Frame 2900 is the known 2 pixels of a spectre's shimmer.
+- Frames 1927, 3065 and 3847 differ in all three builds, the same way on every run.
+- Frame 605 differs only on the CRAY-1.
+
+So a few frames depend on something other than the game's state. The cause was not traced beyond
+the spectre case.
+
+**The smaller tests** (`cray1/c1test.c`, `multest.c`, `divtest.c`, `rdtest.c`, `reltest.c`,
+started by `cray1/start.s`) still give the results reported under *ACK, as tested here*.
+`c1test` gets all ten of its results right and returns 0x600D.
 
 ## Not done
 
@@ -373,6 +469,28 @@ Add `EXTRA="-D_CRAY"` for the Cray code paths, or `EXTRA="-D__cray"` for the ACK
 2. Make the disk with `cos/make-disk.sh`.
 3. Run with `cos/run-cos.sh`. With no arguments it plays three frames as a quick test; for the
    whole demo give `"'-timedemo','demo1','-nowipe','-every','250'"`.
+
+**On the simulated bare CRAY-1** (ACK in a container with this folder at `/doom`, as for the X-MP):
+
+```sh
+sh /doom/cray1/bare/build.sh                 # in the container -> work/c1doom/doom.abs, doom.map
+mkdir -p work/c1run/full                     # on the host:
+python3 cray1/bare/mkc1doom.py work/c1doom/doom.abs vendor/shareware/doom1.wad \
+    work/c1run/full/img.bin "-timedemo demo1 -nowipe -mb 2 -cksum -every 250"
+sh /doom/cray1/bare/run.sh /doom/work/c1run/full 30    # in the container -> out.txt, status.log
+```
+
+Add `-frames N` to the quoted arguments to stop after N frames (the whole demo takes hours). The
+reference and the comparison, on the host:
+
+```sh
+sh cray1/bare/host-ref.sh work/c1ref
+mkdir -p work/c1ref/run && cp vendor/shareware/doom1.wad work/c1ref/run && cd work/c1ref/run
+HOME=$PWD DOOMWADDIR=$PWD ../doom -timedemo demo1 -nowipe -mb 2 -cksum -ascii -noesc -every 250 > reffull.txt 2>&1
+cd ../../..
+python3 cray1/bare/compare.py work/c1ref/run/reffull.txt work/c1run/full/out.txt work/c1run/full/status.log
+python3 cray1/bare/opscan.py work/c1doom/doom.abs work/c1doom/doom.map
+```
 
 The scripts' headers list the folders they expect.
 
